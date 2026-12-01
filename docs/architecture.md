@@ -1,6 +1,6 @@
 # unkernel 아키텍처 분석
 
-분석 대상: `/Users/home/repos/unkernel-waydroid` (작업용 실험 파일
+분석 대상: `작업 클론(이 레포의 BUILD.md 로 재현)` (작업용 실험 파일
 `EXPERIMENT.md`, `serve/`, `waydroid-exp/` 는 제외). 근거는 README.md,
 AGENTS.md, `.agents/*.md`, `docs/`, `kernel/`, `guest/`, `js/`, `web/`,
 `gl/`, `vk/`, `va/` 의 문서와 코드다. 각 주장 옆에 근거 파일을 적었고,

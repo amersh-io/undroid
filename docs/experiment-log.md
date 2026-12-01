@@ -3,7 +3,7 @@
 목표: unkernel(브라우저 wasm Linux 커널) 안에서 Waydroid(Android in LXC) 돌리기.
 
 ## 1. 클론과 호스트 요구사항 (2026-12-01)
-- `git clone https://github.com/pithings/unkernel ~/repos/unkernel-waydroid`
+- `git clone https://github.com/pithings/unkernel ~/unkernel`
 - setup.sh: Linux 호스트 전용 (도구가 ELF 바이너리인지 검사, binaryen 은 x86_64/aarch64-linux 릴리스).
   필요: zig 0.16, node>=24(JSPI), clang>=21(wasm64), cmake ninja gcc flex bison bc e2fsprogs 등, 패치한 lld22 를 소스 빌드.
 - 이 Mac: docker/colima/orb/podman/lima 없음. UTM.app 은 있으나 utmctl 이 샌드박스에서 멈춤(Apple Events 권한), VM 목록 접근 불가.
@@ -46,7 +46,7 @@
 
 ## 6. 웹 페이지 빌드와 로컬 서버
 - VM: `KW_SMP=0 kernel/build.sh base`, `kernel/build.sh distro debian alpine`, `kernel/build.sh datadisk`, `pnpm --filter unkernel-web build` → `web/.output` (108MB, debian.erofs 74MB 포함).
-- `.output` 을 Mac 으로 복사: `~/repos/unkernel-waydroid/serve/.output`. 서버: `PORT=8793 HOST=127.0.0.1 node serve/.output/server/index.mjs` (로그 `serve/server.log`). COOP/COEP 헤더 확인.
+- `.output` 을 Mac 으로 복사: `~/unkernel/serve/.output`. 서버: `PORT=8793 HOST=127.0.0.1 node serve/.output/server/index.mjs` (로그 `serve/server.log`). COOP/COEP 헤더 확인.
 - ego-browser 로 http://127.0.0.1:8793/ 접속: crossOriginIsolated=true, Debian 이 0.87초에 부팅, 커널 `7.3.4+ #12d47feedea6`(우리 빌드), 콘솔에서 `sudo mount -t binder binder /dev/binderfs` → binder/hwbinder/vndbinder 보임.
   (첫 빌드는 datadisk 템플릿이 없어 "No data disk" 경고 → datadisk 빌드 후 재빌드 필요; 아래 참고)
 
@@ -145,7 +145,7 @@ CLI 에서는 `--forward 27183:27183` + `waydroid-exp/scrcpy-probe.mjs` 로 검�
 (Waydroid 이미지 그대로 PID1 로 띄우면 hwcomposer 가 Wayland 를 요구하므로 결국 컴포지터가 필요함.)
 
 ## 11. 로컬 서버
-- Mac: `cd ~/repos/unkernel-waydroid && PORT=8793 HOST=127.0.0.1 nohup node serve/.output/server/index.mjs > serve/server.log 2>&1 &`
+- Mac: `cd ~/unkernel && PORT=8793 HOST=127.0.0.1 nohup node serve/.output/server/index.mjs > serve/server.log 2>&1 &`
 - `http://127.0.0.1:8793/` → `?distro=waydroid&cpus=4&mem=3072` 로 리다이렉트 (index.html). 다른 배포판은 `?distro=debian` 등.
 - 재빌드 절차: VM(`limactl start ukw`) → `~/wdroot` 수정 → mkfs.erofs → `guest/build.sh index` → `pnpm --filter unkernel-web build` → `limactl copy -r ukw:/home/home.guest/unkernel/web/.output serve/` → 서버 재시작.
 - 자원: VM 은 쓰지 않을 때 `limactl stop ukw` (8GB RAM 반환). `~/.lima` 24GB, `serve/` 2.6GB.
