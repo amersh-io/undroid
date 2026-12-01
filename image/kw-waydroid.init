@@ -1,0 +1,14 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          kw-waydroid
+# Required-Start:    $local_fs dbus
+# Required-Stop:
+# Default-Start:     2 3 4 5
+# Default-Stop:
+# Short-Description: Waydroid + scrcpy for the unkernel page
+### END INIT INFO
+case "$1" in
+start) setsid /usr/local/sbin/kw-waydroid-start </dev/null >/dev/null 2>&1 & ;;
+stop) waydroid session stop >/dev/null 2>&1; waydroid container stop >/dev/null 2>&1 ;;
+esac
+exit 0

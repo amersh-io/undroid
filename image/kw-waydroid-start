@@ -1,0 +1,88 @@
+#!/bin/bash
+# Waydroid autostart for unkernel (the "waydroid" distro image), run once at
+# boot by /etc/init.d/kw-waydroid. Keeps Waydroid's state on the data disk,
+# picks the Wayland compositor (the page's Wayland desktop through the wland
+# relay when the kernel command line has kw.wayland=1, else a headless
+# weston, e.g. in the Node CLI), starts the container and the session.
+# Optional (touch /data/waydroid/scrcpy): scrcpy-server on the guest's
+# 127.0.0.1:27183 for the page's scrcpy mirror (android-mirror.js).
+LOG=/run/kw-waydroid.log
+exec >>"$LOG" 2>&1
+set -x
+date
+U=user
+XDG=/run/user/1000
+W=/var/lib/waydroid
+# Waydroid's state must be on ext4: overlayfs refuses an overlay upper dir
+# on the overlay root.
+BASE=/data/waydroid
+mountpoint -q /data || BASE=/run/waydroid-state
+mkdir -p $BASE/varlib $BASE/udata
+mountpoint -q $W || mount --bind $BASE/varlib $W
+mkdir -p /home/$U/.local/share/waydroid
+chown 1000:1000 /home/$U/.local /home/$U/.local/share /home/$U/.local/share/waydroid $BASE/udata
+mountpoint -q /home/$U/.local/share/waydroid || mount --bind $BASE/udata /home/$U/.local/share/waydroid
+if [ ! -f $W/waydroid.cfg ]; then
+	# Use the images baked into this image (offline); never download.
+	waydroid init -i /usr/share/waydroid-extra/images || exit 1
+fi
+# Never freeze the container when Android's screen goes off (patched
+# hardware_manager.py knows "none").
+sed -i 's/^suspend_action = .*/suspend_action = none/' $W/waydroid.cfg
+# No bootanimation (software rendering on a few emulated CPUs); Codec2
+# instead of OMX (the vendor image declares IOmxStore but has no service:
+# overlay manifest without it, else MediaCodecList blocks forever).
+P=$W/waydroid_base.prop
+grep -q nobootanimation $P || echo debug.sf.nobootanimation=1 >>$P
+grep -q '^debug.stagefright.ccodec=1' $P || echo debug.stagefright.ccodec=1 >>$P
+grep -q '^debug.stagefright.c2inputsurface' $P || echo debug.stagefright.c2inputsurface=-1 >>$P
+# A small Android display: surfaceflinger renders in software (swiftshader)
+# on a few emulated CPUs, and the window would otherwise be the page's size.
+grep -q '^persist.waydroid.width' $P || echo persist.waydroid.width=432 >>$P
+grep -q '^persist.waydroid.height' $P || echo persist.waydroid.height=768 >>$P
+mkdir -p $W/overlay/vendor/etc/vintf
+cp /usr/share/kw-waydroid/overlay/vendor/etc/vintf/manifest.xml $W/overlay/vendor/etc/vintf/manifest.xml
+mkdir -p $XDG/pulse && touch $XDG/pulse/native && chown -R 1000:1000 $XDG && chmod 700 $XDG
+if grep -qw kw.wayland=1 /proc/cmdline; then
+	# The page's Wayland desktop: the kw layer's rc starts the wland relay
+	# on $XDG/wayland-0 for the image's user.
+	for i in $(seq 1 60); do [ -S $XDG/wayland-0 ] && break; sleep 1; done
+else
+	runuser -u $U -- env XDG_RUNTIME_DIR=$XDG weston --backend=headless --renderer=pixman --width=360 --height=640 --socket=wayland-0 >/run/kw-weston.log 2>&1 &
+	for i in $(seq 1 30); do [ -S $XDG/wayland-0 ] && break; sleep 1; done
+fi
+ls -la $XDG
+waydroid container start >/run/kw-waydroid-container.log 2>&1 &
+sleep 3
+# One session bus for the session and for show-full-ui (it talks to the
+# session over it).
+BUS=$XDG/kw-session-bus
+runuser -u $U -- dbus-daemon --session --address=unix:path=$BUS --fork --nopidfile
+UENV=(env XDG_RUNTIME_DIR=$XDG WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS)
+runuser -u $U -- "${UENV[@]}" waydroid session start >/run/kw-waydroid-session.log 2>&1 &
+for i in $(seq 1 120); do
+	sleep 5
+	[ "$(waydroid shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" = 1 ] && break
+done
+echo "boot_completed after $((i * 5)) s"; date
+A="lxc-attach -P $W/lxc -n waydroid --clear-env -- /system/bin/sh -c"
+timeout 120 $A "svc power stayon true; settings put system screen_off_timeout 2147483647; input keyevent KEYCODE_WAKEUP"
+# The Android window (full UI) on the page's Wayland desktop.
+if grep -qw kw.wayland=1 /proc/cmdline; then
+	runuser -u $U -- "${UENV[@]}" waydroid show-full-ui >/run/kw-waydroid-ui.log 2>&1 &
+fi
+if [ -e $BASE/scrcpy ]; then
+	D=/home/$U/.local/share/waydroid/data/local/tmp
+	mkdir -p $D && cp /usr/share/kw-waydroid/scrcpy-server.jar $D/ && chmod 644 $D/scrcpy-server.jar
+	# scrcpy-server serves one client and exits: run it again each time.
+	(while true; do
+		waydroid shell <<'IN'
+export CLASSPATH=/data/local/tmp/scrcpy-server.jar
+exec app_process / com.genymobile.scrcpy.Server 5.0.1 tunnel_forward=true audio=false control=true cleanup=false max_size=640 max_fps=60 video_bit_rate=4000000 log_level=info
+IN
+		sleep 2
+	done) >/run/kw-scrcpy.log 2>&1 &
+	PID=$(lxc-info -P $W/lxc -n waydroid -pH)
+	socat TCP-LISTEN:27183,bind=127.0.0.1,fork,reuseaddr EXEC:"nsenter -t $PID -n socat STDIO ABSTRACT-CONNECT\:scrcpy" >/run/kw-socat.log 2>&1 &
+fi
+echo ready; date
